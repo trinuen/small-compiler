@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -85,26 +86,24 @@ func tokenizer(input string) ([]Token, error) {
 	return tokens, nil
 }
 
-// AST
 const (
-	PROG    = "prog"
-	CALLEXP = "callExp"
-	NUMLIT  = "numLit"
+	PROG    = "program"
+	CALLEXP = "callExpression"
+	NUMLIT  = "numberLiteral"
+	EXPSTA  = "expressionStatement"
+	IDEN    = "identifier"
 )
 
+// Source AST
 type ASTNode struct {
 	Type    string
 	Literal string
 	Name    string
 
-	body      []*ASTNode
-	srcParam  []*ASTNode
-	tarCallee []*ASTNode
+	body     []*ASTNode
+	srcParam []*ASTNode
 
-	tarArg    *ASTNode
-	wrappedEx *ASTNode
-
-	tempTransContext string
+	tempTransContext *[]*TargetASTNode
 }
 
 type Parser struct {
@@ -205,4 +204,96 @@ func parse(tokens []Token) (*ASTNode, error) {
 		root.body = append(root.body, node)
 	}
 	return root, nil
+}
+
+type Visitor map[string]func(node *ASTNode, parent *ASTNode)
+
+func traverse(root *ASTNode, visitor Visitor) error {
+	if root == nil {
+		return errors.New("root is empty")
+	}
+	return traverseNode(root, nil, visitor)
+}
+
+func traverseArray(nodes []*ASTNode, parent *ASTNode, visitor Visitor) error {
+	for _, node := range nodes {
+		err := traverseNode(node, parent, visitor)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func traverseNode(node *ASTNode, parent *ASTNode, visitor Visitor) error {
+	if node == nil {
+		return errors.New("nodes is empty")
+	}
+
+	if callback, ok := visitor[node.Type]; ok && callback != nil {
+		callback(node, parent)
+	}
+
+	switch node.Type {
+	case PROG:
+		return traverseArray(node.body, node, visitor)
+	case CALLEXP:
+		return traverseArray(node.srcParam, node, visitor)
+	case NUMLIT:
+		return nil
+	default:
+		return fmt.Errorf("cannot traverse unknown node type %q", node.Type)
+	}
+}
+
+// Target AST
+type TargetASTNode struct {
+	Type    string
+	Literal string
+	Name    string
+
+	body       []*TargetASTNode
+	callee     *TargetASTNode
+	arguments  []*TargetASTNode
+	expression *TargetASTNode
+}
+
+func numLitCallback(node *ASTNode, parent *ASTNode) {
+	newNode := &TargetASTNode{Type: NUMLIT, Literal: node.Literal}
+	*parent.tempTransContext = append(*parent.tempTransContext, newNode)
+}
+func callExpCallback(node *ASTNode, parent *ASTNode) {
+	idenNode := &TargetASTNode{Type: IDEN, Name: node.Name}
+	callNode := &TargetASTNode{Type: CALLEXP, callee: idenNode}
+	node.tempTransContext = &callNode.arguments
+	if parent.Type == CALLEXP {
+		*parent.tempTransContext = append(*parent.tempTransContext, callNode)
+	} else {
+		statementNode := &TargetASTNode{
+			Type:       EXPSTA,
+			expression: callNode,
+		}
+
+		*parent.tempTransContext = append(
+			*parent.tempTransContext,
+			statementNode,
+		)
+	}
+}
+
+func transformer(sourceRoot *ASTNode) (*TargetASTNode, error) {
+	if sourceRoot == nil {
+		return nil, errors.New("source root is empty")
+	}
+
+	targetRoot := &TargetASTNode{Type: PROG}
+	sourceRoot.tempTransContext = &targetRoot.body
+	transformerCallbacks := Visitor{
+		CALLEXP: callExpCallback,
+		NUMLIT:  numLitCallback,
+	}
+	if err := traverse(sourceRoot, transformerCallbacks); err != nil {
+		return nil, fmt.Errorf("cannot transform source AST: %w", err)
+	}
+	return targetRoot, nil
 }
