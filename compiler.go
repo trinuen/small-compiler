@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Tokenizer/Lexer
@@ -297,3 +298,67 @@ func transformer(sourceRoot *ASTNode) (*TargetASTNode, error) {
 	}
 	return targetRoot, nil
 }
+
+func codeGenerator(node *TargetASTNode) (string, error) {
+	if node == nil {
+		return "", errors.New("cannot generate code from a nil target node")
+	}
+
+	switch node.Type {
+	case PROG:
+		statements := make([]string, 0, len(node.body))
+		for index, statement := range node.body {
+			generated, err := codeGenerator(statement)
+			if err != nil {
+				return "", fmt.Errorf("cannot generate program statement %d: %w", index, err)
+			}
+			statements = append(statements, generated)
+		}
+		return strings.Join(statements, "\n"), nil
+
+	case EXPSTA:
+		if node.expression == nil {
+			return "", errors.New("expression statement is missing its expression")
+		}
+		expression, err := codeGenerator(node.expression)
+		if err != nil {
+			return "", fmt.Errorf("cannot generate expression statement: %w", err)
+		}
+		return expression + ";", nil
+
+	case CALLEXP:
+		if node.callee == nil {
+			return "", errors.New("call expression is missing its callee")
+		}
+		callee, err := codeGenerator(node.callee)
+		if err != nil {
+			return "", fmt.Errorf("cannot generate call callee: %w", err)
+		}
+
+		arguments := make([]string, 0, len(node.arguments))
+		for index, argument := range node.arguments {
+			generated, err := codeGenerator(argument)
+			if err != nil {
+				return "", fmt.Errorf("cannot generate call argument %d: %w", index, err)
+			}
+			arguments = append(arguments, generated)
+		}
+		return callee + "(" + strings.Join(arguments, ", ") + ")", nil
+
+	case IDEN:
+		if node.Name == "" {
+			return "", errors.New("identifier name is empty")
+		}
+		return node.Name, nil
+
+	case NUMLIT:
+		if node.Literal == "" {
+			return "", errors.New("number literal is empty")
+		}
+		return node.Literal, nil
+
+	default:
+		return "", fmt.Errorf("unknown target node type %q", node.Type)
+	}
+}
+
