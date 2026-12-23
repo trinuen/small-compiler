@@ -362,3 +362,26 @@ func codeGenerator(node *TargetASTNode) (string, error) {
 	}
 }
 
+func compile(sourceText string) (string, error) {
+	tokens, err := tokenizer(sourceText)
+	if err != nil {
+		return "", fmt.Errorf("cannot tokenize source: %w", err)
+	}
+
+	root, err := parse(tokens)
+	if err != nil {
+		return "", fmt.Errorf("cannot parse source: %w", err)
+	}
+
+	targetRoot, err := transformer(root)
+	if err != nil {
+		return "", fmt.Errorf("cannot transform source: %w", err)
+	}
+
+	generatedText, err := codeGenerator(targetRoot)
+	if err != nil {
+		return "", fmt.Errorf("cannot generate target code: %w", err)
+	}
+
+	return generatedText, nil
+}
